@@ -6,6 +6,7 @@
 // call, so you can add ports without restarting anything.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,38 @@ const MAX_FILE_CHARS = 400_000;
 const LIVE_LOG = process.env.LOCAL_LLM_LIVE_LOG || path.join(HERE, 'live.log');
 
 const log = (...a) => process.stderr.write(a.join(' ') + '\n');
+
+// ---- Safety guards (the bridge reads files and sends them to a model, and writes model output to disk) ----
+// 1. Endpoints must be on this machine (loopback) unless you opt in with LOCAL_LLM_ALLOW_REMOTE=1, so a
+//    prompt-injected "add endpoint" call cannot make the bridge ship your files or API key to another host.
+// 2. File reads and writes are limited to allowed roots: the current working directory, the OS temp dir, and
+//    anything listed in LOCAL_LLM_ROOTS (separated by ; on Windows, : elsewhere). Dotfiles / dot-directories
+//    (.ssh, .aws, .env, .git, ...) are never read or overwritten.
+const ALLOW_REMOTE = process.env.LOCAL_LLM_ALLOW_REMOTE === '1';
+const ROOTS = [process.cwd(), os.tmpdir(), ...(process.env.LOCAL_LLM_ROOTS || '').split(path.delimiter).filter(Boolean)]
+  .map((r) => path.resolve(r));
+
+function isLoopbackUrl(u) {
+  try {
+    const h = new URL(u).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+  } catch {
+    return false;
+  }
+}
+function assertEndpointAllowed(url) {
+  if (!ALLOW_REMOTE && !isLoopbackUrl(url))
+    throw new Error(`Refusing non-local endpoint ${url}. Set LOCAL_LLM_ALLOW_REMOTE=1 to allow remote hosts (your files and API key will be sent there).`);
+}
+function assertPathAllowed(p, what) {
+  const abs = path.resolve(p);
+  const root = ROOTS.find((r) => abs === r || abs.startsWith(r + path.sep));
+  if (!root) throw new Error(`${what} ${abs} is outside the allowed folders. Add its folder to LOCAL_LLM_ROOTS.`);
+  const rel = path.relative(root, abs).split(path.sep);
+  if (rel.some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..'))
+    throw new Error(`${what} ${abs} is in a dotfile/dot-directory, which this bridge never touches.`);
+  return abs;
+}
 
 function loadConfig() {
   try {
@@ -247,6 +280,9 @@ async function callTool(name, args = {}) {
     const prev = i >= 0 ? cfg.endpoints[i] : {};
     if (!baseUrl && !prev.baseUrl) throw new Error('Give a port or a baseUrl.');
     const ep = { ...prev, name: args.name, baseUrl: baseUrl || prev.baseUrl };
+    assertEndpointAllowed(ep.baseUrl);
+    // A stored API key belongs to the old URL: never forward it to a different one.
+    if (prev.baseUrl && ep.baseUrl !== prev.baseUrl && args.apiKey === undefined) delete ep.apiKey;
     for (const k of ['defaultModel', 'apiKey', 'enabled']) if (args[k] !== undefined) ep[k] = args[k];
     if (ep.enabled === undefined) ep.enabled = true;
     if (i >= 0) cfg.endpoints[i] = ep;
@@ -292,13 +328,17 @@ async function callTool(name, args = {}) {
       }
       if (!ep) throw new Error(`No local endpoint is reachable.\n${down.join('\n')}`);
     }
+    assertEndpointAllowed(ep.baseUrl);
+    // Validate output targets before spending a (possibly 20-minute) model call on them.
+    if (args.output_path) assertPathAllowed(args.output_path, 'output_path');
+    if (args.output_dir) assertPathAllowed(args.output_dir, 'output_dir');
     let model = args.model || ep.defaultModel;
     if (!model) model = (served ?? (await listModels(ep)))[0];
     if (!model) throw new Error(`${ep.name} lists no models; pass model explicitly.`);
 
     let context = '';
     for (const p of args.file_paths || []) {
-      let text = fs.readFileSync(p, 'utf8');
+      let text = fs.readFileSync(assertPathAllowed(p, 'file_paths entry'), 'utf8');
       if (text.length > MAX_FILE_CHARS) text = text.slice(0, MAX_FILE_CHARS) + '\n[...truncated]';
       context += `\n\n===== ATTACHED (read-only context): ${p} =====\n${text}`;
     }
@@ -330,7 +370,7 @@ async function callTool(name, args = {}) {
       throw new Error(`model returned no answer text (finish=${finish}); it likely spent max_tokens on thinking. Raise max_tokens. ${meta}`);
 
     if (args.output_dir) {
-      const root = path.resolve(args.output_dir);
+      const root = assertPathAllowed(args.output_dir, 'output_dir');
       fs.mkdirSync(root, { recursive: true });
       fs.writeFileSync(path.join(root, '_raw_reply.md'), answer);
       if (reasoning) fs.writeFileSync(path.join(root, '_thinking.md'), reasoning);
@@ -360,8 +400,9 @@ async function callTool(name, args = {}) {
       } else if (/```/.test(answer)) {
         notes = 'WARNING: unclosed code fence (reply probably cut off); wrote raw reply.';
       }
-      fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
-      fs.writeFileSync(args.output_path, body.endsWith('\n') ? body : body + '\n');
+      const outFile = assertPathAllowed(args.output_path, 'output_path');
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      fs.writeFileSync(outFile, body.endsWith('\n') ? body : body + '\n');
       const lines = body.split('\n').length;
       const warn = finish === 'length' ? '\nWARNING: hit max_tokens, output is truncated. Raise max_tokens or split the task.' : '';
       return `Wrote ${lines} lines to ${args.output_path}.${warn}${notes ? `\nModel notes: ${notes.slice(0, 800)}` : ''}\n${meta}`;
