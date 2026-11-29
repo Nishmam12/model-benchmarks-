@@ -50,6 +50,11 @@ function canonical(p) {
     try {
       return path.join(fs.realpathSync.native(cur), ...tail.reverse());
     } catch {
+      // Only step up to the parent when NOTHING exists at cur. If lstat finds an entry (e.g. a dangling
+      // symlink/junction whose target is missing) the path is not safely resolvable: refuse it.
+      let exists = true;
+      try { fs.lstatSync(cur); } catch (e) { if (e.code === 'ENOENT') exists = false; }
+      if (exists) throw new Error(`${cur} exists but cannot be resolved (dangling link?); refusing it.`);
       const parent = path.dirname(cur);
       if (parent === cur) return path.resolve(p);
       tail.push(path.basename(cur));
@@ -69,7 +74,10 @@ function assertPathAllowed(p, what, { write = false } = {}) {
   if (!root) throw new Error(`${what} ${real} is outside the allowed folders. Add its folder to LOCAL_LLM_ROOTS.`);
   const rel = path.relative(root, real).split(path.sep);
   // dot segments, plus anything that looks like a Windows 8.3 short name (NAME~1) or ends in a dot/space
-  if (rel.some((seg) => (seg.startsWith('.') && seg !== '.' && seg !== '..') || /~\d/.test(seg) || /[. ]$/.test(seg)))
+  // Windows only: ':' after the drive prefix means an NTFS alternate data stream (file.txt:x, file::$DATA), and
+  // CON/NUL/COM1... are device names. Neither is ever a legitimate file this bridge should read or write.
+  const winOdd = (seg) => process.platform === 'win32' && (seg.includes(':') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(seg));
+  if (rel.some((seg) => (seg.startsWith('.') && seg !== '.' && seg !== '..') || /~\d/.test(seg) || /[. ]$/.test(seg) || winOdd(seg)))
     throw new Error(`${what} ${real} is a dotfile/dot-directory or has an ambiguous name, which this bridge never touches.`);
   if (write && WRITE_DENY.some((d) => inside(real, d)))
     throw new Error(`${what} ${real} is part of the bridge itself (script, config or log); writing it is refused.`);
@@ -415,6 +423,7 @@ async function callTool(name, args = {}) {
           continue;
         }
         fs.mkdirSync(path.dirname(dest), { recursive: true });
+        try { assertPathAllowed(dest, 'extracted file', { write: true }); } catch { rejected.push(rel); continue; } // re-check after mkdir
         fs.writeFileSync(dest, m[2] + '\n');
         written.push(`${rel} (${m[2].split('\n').length} lines)`);
       }
@@ -436,6 +445,7 @@ async function callTool(name, args = {}) {
       }
       const outFile = assertPathAllowed(args.output_path, 'output_path', { write: true });
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      assertPathAllowed(outFile, 'output_path', { write: true }); // re-check after mkdir
       fs.writeFileSync(outFile, body.endsWith('\n') ? body : body + '\n');
       const lines = body.split('\n').length;
       const warn = finish === 'length' ? '\nWARNING: hit max_tokens, output is truncated. Raise max_tokens or split the task.' : '';
