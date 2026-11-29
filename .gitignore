@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.DS_Store
+# never commit local endpoint configs (they hold API keys)
+harness/endpoints.json
+live.log

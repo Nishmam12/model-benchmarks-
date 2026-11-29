@@ -1,0 +1,19 @@
+{
+  "name": "sakura-pavilion",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.160.0",
+    "postprocessing": "^2.16.3",
+    "lil-gui": "^0.19.8"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}
