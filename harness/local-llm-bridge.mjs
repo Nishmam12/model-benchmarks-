@@ -41,14 +41,39 @@ function assertEndpointAllowed(url) {
   if (!ALLOW_REMOTE && !isLoopbackUrl(url))
     throw new Error(`Refusing non-local endpoint ${url}. Set LOCAL_LLM_ALLOW_REMOTE=1 to allow remote hosts (your files and API key will be sent there).`);
 }
-function assertPathAllowed(p, what) {
-  const abs = path.resolve(p);
-  const root = ROOTS.find((r) => abs === r || abs.startsWith(r + path.sep));
-  if (!root) throw new Error(`${what} ${abs} is outside the allowed folders. Add its folder to LOCAL_LLM_ROOTS.`);
-  const rel = path.relative(root, abs).split(path.sep);
-  if (rel.some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..'))
-    throw new Error(`${what} ${abs} is in a dotfile/dot-directory, which this bridge never touches.`);
-  return abs;
+// Real path of p: symlinks/junctions resolved and Windows 8.3 short names expanded. For a path that does not
+// exist yet (a file about to be written) the nearest existing ancestor is resolved and the rest appended.
+function canonical(p) {
+  let cur = path.resolve(p);
+  const tail = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(cur), ...tail.reverse());
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(p);
+      tail.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+const fold = (s) => (process.platform === 'win32' ? s.toLowerCase() : s); // Windows paths are case-insensitive
+const inside = (child, parent) => fold(child) === fold(parent) || fold(child).startsWith(fold(parent) + path.sep);
+const REAL_ROOTS = ROOTS.map(canonical);
+// The bridge must not be able to rewrite itself, its config (API keys, endpoint list) or its log.
+const WRITE_DENY = [HERE, CONFIG, LIVE_LOG, fileURLToPath(import.meta.url)].map(canonical);
+
+function assertPathAllowed(p, what, { write = false } = {}) {
+  const real = canonical(p);
+  const root = REAL_ROOTS.find((r) => inside(real, r));
+  if (!root) throw new Error(`${what} ${real} is outside the allowed folders. Add its folder to LOCAL_LLM_ROOTS.`);
+  const rel = path.relative(root, real).split(path.sep);
+  // dot segments, plus anything that looks like a Windows 8.3 short name (NAME~1) or ends in a dot/space
+  if (rel.some((seg) => (seg.startsWith('.') && seg !== '.' && seg !== '..') || /~\d/.test(seg) || /[. ]$/.test(seg)))
+    throw new Error(`${what} ${real} is a dotfile/dot-directory or has an ambiguous name, which this bridge never touches.`);
+  if (write && WRITE_DENY.some((d) => inside(real, d)))
+    throw new Error(`${what} ${real} is part of the bridge itself (script, config or log); writing it is refused.`);
+  return real;
 }
 
 function loadConfig() {
@@ -262,6 +287,7 @@ async function callTool(name, args = {}) {
     const lines = await Promise.all(
       endpoints.map(async (ep) => {
         if (ep.enabled === false) return `- ${ep.name} (${ep.baseUrl}): disabled`;
+        if (!ALLOW_REMOTE && !isLoopbackUrl(ep.baseUrl)) return `- ${ep.name} (${ep.baseUrl}): BLOCKED, not a local address (set LOCAL_LLM_ALLOW_REMOTE=1 to allow)`;
         try {
           const models = await listModels(ep);
           return `- ${ep.name} (${ep.baseUrl}): UP, models: ${models.join(', ') || '(none listed)'}`;
@@ -318,6 +344,7 @@ async function callTool(name, args = {}) {
       if (!eps.length) throw new Error('No enabled endpoints configured.');
       const down = [];
       for (const e of eps) {
+        if (!ALLOW_REMOTE && !isLoopbackUrl(e.baseUrl)) { down.push(`${e.name}: blocked, not a local address`); continue; }
         try {
           served = await listModels(e);
           ep = e;
@@ -330,8 +357,8 @@ async function callTool(name, args = {}) {
     }
     assertEndpointAllowed(ep.baseUrl);
     // Validate output targets before spending a (possibly 20-minute) model call on them.
-    if (args.output_path) assertPathAllowed(args.output_path, 'output_path');
-    if (args.output_dir) assertPathAllowed(args.output_dir, 'output_dir');
+    if (args.output_path) assertPathAllowed(args.output_path, 'output_path', { write: true });
+    if (args.output_dir) assertPathAllowed(args.output_dir, 'output_dir', { write: true });
     let model = args.model || ep.defaultModel;
     if (!model) model = (served ?? (await listModels(ep)))[0];
     if (!model) throw new Error(`${ep.name} lists no models; pass model explicitly.`);
@@ -370,7 +397,7 @@ async function callTool(name, args = {}) {
       throw new Error(`model returned no answer text (finish=${finish}); it likely spent max_tokens on thinking. Raise max_tokens. ${meta}`);
 
     if (args.output_dir) {
-      const root = assertPathAllowed(args.output_dir, 'output_dir');
+      const root = assertPathAllowed(args.output_dir, 'output_dir', { write: true });
       fs.mkdirSync(root, { recursive: true });
       fs.writeFileSync(path.join(root, '_raw_reply.md'), answer);
       if (reasoning) fs.writeFileSync(path.join(root, '_thinking.md'), reasoning);
@@ -378,8 +405,15 @@ async function callTool(name, args = {}) {
       const rejected = [];
       for (const m of extractFiles(answer)) {
         const rel = m[1].replace(/^\.?\/+/, '');
-        const dest = path.resolve(root, rel);
-        if (!dest.startsWith(root + path.sep)) { rejected.push(rel); continue; }
+        // Model-chosen paths get the full check too (dot segments, symlinks, bridge files), not just "inside root".
+        let dest;
+        try {
+          dest = assertPathAllowed(path.resolve(root, rel), 'extracted file', { write: true });
+          if (!inside(dest, root)) throw new Error('outside output_dir');
+        } catch {
+          rejected.push(rel);
+          continue;
+        }
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.writeFileSync(dest, m[2] + '\n');
         written.push(`${rel} (${m[2].split('\n').length} lines)`);
@@ -400,7 +434,7 @@ async function callTool(name, args = {}) {
       } else if (/```/.test(answer)) {
         notes = 'WARNING: unclosed code fence (reply probably cut off); wrote raw reply.';
       }
-      const outFile = assertPathAllowed(args.output_path, 'output_path');
+      const outFile = assertPathAllowed(args.output_path, 'output_path', { write: true });
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
       fs.writeFileSync(outFile, body.endsWith('\n') ? body : body + '\n');
       const lines = body.split('\n').length;
