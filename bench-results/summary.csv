@@ -1,0 +1,8 @@
+date,task,model,effort,ctx,level,hint,units,units_passed,total_rounds,first_try_pass(yes/no),top_issue_categories
+2026-11-29,scene-5-sakura-pavilion (L0 one-shot),Inkling-2-Mini-UD-Q3_K_XL,high/low,64K,L0,H0,1,0,2,no,truncation;scope-creep;invented-api
+2026-11-29,scene-5-sakura-pavilion (L1 build+polish),Inkling-2-Mini-UD-Q3_K_XL,low-high,64K,L1,H2,50,50,see log,no (20/50 units first try),logic;invented-api;syntax/compile;ignored-feedback
+2026-11-30,scene-4-torii-shrine (adapt from scene 5),Inkling-2-Mini-UD-Q3_K_XL,low-high,85K,L1,H2,11,11,12,no (10/11 first try),truncation
+2026-11-30,scene-3-sakura-river-park (adapt),Inkling-2-Mini-UD-Q3_K_XL,low-medium,85K,L1,H2,6,6,6,yes (6/6 first try),none
+2026-11-30,scene-2-koi-zen-garden (adapt),Inkling-2-Mini-UD-Q3_K_XL,low-medium,85K,L1,H2,9,9,9,yes (9/9 first try),deleted-code(comments)
+2026-11-30,scene-1-japanese-house (adapt),Inkling-2-Mini-UD-Q3_K_XL,low-medium,85K,L1,H2,8,8,9,no (7/8 first try),syntax/compile(output format)
+2026-11-30,daynight-lanterns-waterfall,unsloth/Inkling-2-Mini-UD-Q3_K_XL,medium,85120,L1,H1,13,13,14,no,style

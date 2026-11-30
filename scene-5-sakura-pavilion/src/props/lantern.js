@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OBJECTS, terrainHeight } from '../layout.js';
 
+const LAMP_COLOR = '#FFB45E';
+const LIGHT_I = 6;
+const LIGHT_DIST = 7;
+const GLOW = 2.2;
+
 export function createLantern(ctx) {
   const { textures } = ctx;
   const pos = OBJECTS.lantern;
@@ -130,19 +135,32 @@ export function createLantern(ctx) {
   stone.castShadow = true;
   stone.receiveShadow = true;
 
-  // --- Inner dark box (separate, unmerged) ---
+  // --- Inner glowing box (separate, unmerged) ---
+  const glow = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#3A2A1A'),
+    roughness: 0.9,
+    emissive: new THREE.Color(LAMP_COLOR),
+    emissiveIntensity: GLOW
+  });
   const darkBox = new THREE.Mesh(
     new THREE.BoxGeometry(0.16, 0.16, 0.16),
-    new THREE.MeshStandardMaterial({ color: new THREE.Color('#2B2723'), roughness: 1.0 })
+    glow
   );
   darkBox.position.set(0, 0.56 + 0.13, 0);
-  darkBox.castShadow = true;
+  darkBox.castShadow = false;
   darkBox.receiveShadow = true;
 
+  const light = new THREE.PointLight(LAMP_COLOR, LIGHT_I, LIGHT_DIST, 2);
+  light.position.set(0, 0.69, 0);
+  light.castShadow = false;
+
   const object = new THREE.Group();
-  object.add(stone, darkBox);
+  object.add(stone, darkBox, light);
   object.position.set(pos.x, baseY, pos.z);
   object.rotation.y = 0.3;
 
-  return { object };
+  return {
+    object,
+    lamps: [{ name: 'Lantern', light, glow: [glow], color: LAMP_COLOR, intensity: LIGHT_I, emissive: GLOW }]
+  };
 }

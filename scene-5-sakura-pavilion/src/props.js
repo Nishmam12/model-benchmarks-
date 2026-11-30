@@ -32,5 +32,5 @@ export function createProps(ctx) {
     }
   }
 
-  return { object, update };
+  return { object, update, lamps: lantern.lamps ?? [] };
 }

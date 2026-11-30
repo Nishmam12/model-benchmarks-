@@ -67,11 +67,23 @@ Full per-unit tables, issue categories, and timings are in the log.
 
 To benchmark another model, change the worker model in the endpoint (and record the exact model id from the call receipt) and keep everything else fixed.
 
-## Planned
+## Scenes 1–4 and the day/night follow-up
 
-The other four scenes from the same brief (Japanese house, koi garden, sakura river park, torii shrine) are planned as sibling folders, so the same worker, or a different one, can be compared on the same set of tasks.
+The other four scenes from the same brief are now in sibling folders. Each one was built by adapting the worker's own scene-5 code unit by unit, so these numbers measure *extending an existing codebase*, not building from scratch.
+
+| Folder | Scene | Port used by the launcher |
+|---|---|---|
+| [`scene-1-japanese-house/`](scene-1-japanese-house/) | Two-storey house on stilts, pond, waterfall, koi | 5170 |
+| [`scene-2-koi-zen-garden/`](scene-2-koi-zen-garden/) | Raked sand, koi pond, waterfall, cloud pines | 5172 |
+| [`scene-3-sakura-river-park/`](scene-3-sakura-river-park/) | River, brick promenade, benches, lamp posts | 5171 |
+| [`scene-4-torii-shrine/`](scene-4-torii-shrine/) | Torii gate with paper lanterns, kneeling figure | 5174 |
+| [`scene-5-sakura-pavilion/`](scene-5-sakura-pavilion/) | The original pilot scene | 5175 |
+
+All five scenes also have a **day/night cycle** (Time of day panel, `N` toggles day and night) and **lit lanterns with per-lantern controls** (Lanterns panel). On Windows, `Launch Scenes.bat` gives a menu to start any scene; each folder also has a `Run Scene.bat`. Elsewhere use `npm install && npm run dev` in a scene folder.
+
+Results: scenes 1–4 took 34 units, 32 passing first try, 36 rounds. The follow-up (waterfall fix, lanterns, day/night across all five scenes) took 13 units, 12 first try, 14 rounds; the day/night module also passes a grader test written before the worker's code (`bench-results/test-daynight.mjs`, 259 checks). Full log: [`bench-results/2026-11-30-scenes-1-4.md`](bench-results/2026-11-30-scenes-1-4.md).
 
 ## Notes
 
-- Textures and the HDRI in `scene-5-sakura-pavilion/public/` are CC0-style PBR assets chosen per the project spec (Poly Haven / ambientCG libraries); no per-file licence record was kept, so check their sources before redistributing them beyond this repo.
+- Textures and the HDRI in each scene's `public/` folder are CC0-style PBR assets chosen per the project spec (Poly Haven / ambientCG libraries); no per-file licence record was kept, so check their sources before redistributing them beyond this repo.
 - Progress screenshots in `bench-results/shots/` are a curated subset; the filenames `s5-pN` follow the build phases in the log.

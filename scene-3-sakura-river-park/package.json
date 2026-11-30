@@ -1,0 +1,18 @@
+{
+  "name": "sakura-river-park",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "0.187.0",
+    "postprocessing": "6.39.6",
+    "lil-gui": "^0.21.0"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0"
+  }
+}

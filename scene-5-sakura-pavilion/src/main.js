@@ -15,6 +15,7 @@ import { createProps } from './props.js';
 import { createPetals } from './petals.js';
 import { createPost } from './post.js';
 import { createControlPanel } from './ui.js';
+import { createDayNight } from './daynight.js';
 
 // ---- Quality presets (?q=low|med|high, default high) ----
 const QUALITY = {
@@ -114,16 +115,20 @@ const moduleList = [
 
 const baseCtx = { THREE, scene, renderer, camera, quality, wind, textures, sunDir, look: initialLook };
 const updateFns = [];
+const lamps = [];
 for (const [name, factory] of moduleList) {
   const ctx = { ...baseCtx, gui: advancedFolder.addFolder(name) };
   const result = factory(ctx);
   if (result && result.object) scene.add(result.object);
   if (result && typeof result.update === 'function') updateFns.push(result.update);
+  if (result && Array.isArray(result.lamps)) lamps.push(...result.lamps);
   if (result) baseCtx[name.toLowerCase()] = result;
   if (name === 'Lighting') lightingModule = result;
 }
 
 const post = createPost({ ...baseCtx, gui: advancedFolder.addFolder('Post') });
+
+const dayNight = createDayNight({ scene, lighting: baseCtx.lighting, post, setSunAngles, gui, lamps, base: initialLook });
 
 // ---- Simulation clock / screenshot state ----
 const sim = { paused: false, timeScale: 1 };
@@ -155,6 +160,7 @@ function applyLook(name) {
   post.effects.bloom.luminanceMaterial.threshold = look.bloomThreshold;
   post.effects.vignette.darkness = look.vignette;
   if (post.effects.ssao) post.effects.ssao.intensity = look.ssao;
+  dayNight.setBase(look);
   ui?.refresh();
 }
 
@@ -198,6 +204,7 @@ window.addEventListener('keydown', (e) => {
     applyLook(next);
     ui?.refresh();
   }
+  if (e.key === 'n' || e.key === 'N') dayNight.toggleNight();
 });
 
 // ---- Resize ----
@@ -224,6 +231,7 @@ function animate(timestamp) {
   controls.update();
   wind.update(simTime);
   for (const update of updateFns) update(dt, simTime);
+  dayNight.update(dt);
 
   post.render(dt);
 
